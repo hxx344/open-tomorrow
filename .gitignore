@@ -1,0 +1,11 @@
+node_modules/
+dist/
+saves/
+packages/
+output/
+.playwright-cli/
+*.log
+*.tmp
+.env
+.DS_Store
+Thumbs.db

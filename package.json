@@ -1,0 +1,26 @@
+{
+  "name": "open-tomorrow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "余烬防线 · 旧客运站，1–4 人合作城防与尸潮生存",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "start": "node server/start.js",
+    "dev": "npm run build && npm start",
+    "test": "node --test tests/*.test.js",
+    "pack": "node scripts/pack.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@fontsource/noto-serif-sc": "^5.3.2",
+    "esbuild": "^0.27.0",
+    "lucide": "^0.544.0",
+    "three": "0.180.0"
+  }
+}
