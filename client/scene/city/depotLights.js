@@ -47,7 +47,7 @@ export function searchlights(root) {
   shafts.frustumCulled=false
   root.add(shafts)
   const view=new T.Vector3(),side=new T.Vector3()
-  function update(structures,live,camera,clock,day){
+  function update(structures,live,camera,clock,day,camp){
     camera.getWorldDirection(view)
     mat.uniforms.strength.value=1.019-day*.315
     let n=0
@@ -55,7 +55,7 @@ export function searchlights(root) {
       if(s.item!=='coil'||!live.get(s.id).mesh.userData.active) continue
       const {x,y:z}=s
       const orientation=live.get(s.id).mesh.userData.bearing
-      const cross=z*Math.cos(orientation)+x*Math.sin(orientation)
+      const cross=(z-camp.y)*Math.cos(orientation)+(x-camp.x)*Math.sin(orientation)
       const bias=T.MathUtils.clamp(cross*.213,-.162,.549)
       const a=orientation+bias+.221*Math.sin(clock*.407+z*1.84+x)
       const r=5.311+.529*Math.sin(clock*.679+z)

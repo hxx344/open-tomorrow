@@ -1,26 +1,10 @@
-import {PI, random} from './geometry.js'
+import * as T from 'three'
+import {Batch, PI, random} from './geometry.js'
 import {iron, shadow, steel, rim, coal, timber, planks, brick, SUN} from './finishes.js'
-import {face,tile,stock,prop,canopy,cooler,solar,fixture,vent,roof} from './depot.js'
+import {face,tile,stock,prop,canopy,cooler,solar,fixture,vent,roof,mountPanels} from './depot.js'
+import {camp} from './camp.js'
 
 const CONCRETE=0x8a8678, METAL=0xaaa9a0
-
-function washing(b) {
-  for(const x of [-.443,.987]) b.rod(x,.034,2.357,x,.737,2.357,.013,iron)
-  const height=f=>.706-.103*Math.sin(PI*f)
-  const clothes=[0x989284,0xc7baa2,0x525d72,0xc7b6ac,0x827067,0x87826b]
-  for(let i=0;i<6;i++) {
-    const x=-.443+i*.238
-    const h=height((i+.5)/6), c=clothes[i]
-    b.rod(x,height(i/6),2.357,x+.24,height((i+1)/6),2.357,.005,shadow)
-    for(const s of [-1,1]) {
-      b.box(x+.119+s*.051,h+.006,2.357,.012,.043,.018,timber)
-      if(i===2 || i===5) b.box(x+.119+s*.034,h-.179,2.357,.062,.36,.026,c,.164*s,.046,s*.052)
-      else b.box(x+.119+s*.089,h-.051,2.354,.047,.111,.027,c,0,.055,s*.273)
-    }
-    b.box(x+.119,h-.106,2.357,.148,.228,.039,c,0,.074,.082*Math.sin(i*11))
-    b.box(x+.145,h-.103,2.38,.021,.187,.017,c,.214,-.034,.062)
-  }
-}
 
 function tank(b,x,z) {
   b.box(x,2.428,z,.589,.05,.589,iron)
@@ -39,7 +23,12 @@ function tank(b,x,z) {
   b.rod(x+.226,2.963,z+.191,x+.226,2.111,z+.191,.015,iron)
 }
 
-function depot(b) {
+export function abandonedDepot(group,kit,x,z) {
+  const b=new Batch(kit,false), rng=random(39161)
+  b.parent=new T.Group()
+  b.parent.position.set(x,0,z)
+  b.lamps=[]
+  group.add(b.parent)
   // The original cross-street predates the orthogonal fence. Canting the hall
   // turns the doors towards the yard, keeping the full roof inside the 5x5 site.
   const yaw=.846
@@ -51,13 +40,16 @@ function depot(b) {
   }
   for(let i=-1;i<=1;i++) {
     const x=i*1.413
-    face(b,[tile.curtains,tile.window,tile.glass][i+1],x,1.564,1.066,1.413,.862,0,0,0xffffff,i===1?1.055:1.26)
-    face(b,[tile.bay,tile.garage,tile.shutter][i+1],x,.544,1.067,1.413,.965,0,0,0xffffff,1.37)
+    face(b,tile.dark,x,1.564,1.066,1.413,.862,0,0,0xcdd0d1,1)
+    face(b,[tile.shutter,tile.garage,tile.patch][i+1],x,.544,1.067,1.413,.965,0,0,0xb2b5b7,1)
     b.box(x,1.338,1.081,1.22,.031,.048,steel)
     b.box(x,.961,1.095,1.221,.044,.055,iron)
     b.box(x,.069,1.159,1.34,.057,.27,CONCRETE)
     for(const s of [-1,1]) b.box(x+s*.601,.525,1.099,.031,.86,.055,iron)
-    fixture(b,x-.529,.906,1.16)
+    b.box(x-.529,.906,1.16,.171,.054,.089,iron)
+    for(let j=0;j<(i===1?1:3);j++) {
+      b.box(x,.217+j*.173,1.12+j*.031,1.273,.121,.041,j%2?timber:0x81644d,0,0,(rng()-.5)*.417)
+    }
   }
   for(let i=0;i<4;i++) {
     const x=(i-1.5)*1.413
@@ -79,7 +71,10 @@ function depot(b) {
   for(const z of [-.023,.195]) b.rod(-2.23,.13,z,-2.23,2.463,z,.012,steel)
   for(let j=0;j<19;j++) b.rod(-2.23,.157+.122*j,-.023,-2.23,.157+.122*j,.196,.009,iron)
   for(const x of [-1.444,-.769]) tank(b,x,-.448)
-  for(const x of [.06,1.107]) solar(b,x,2.113,.57,.976,.662)
+  solar(b,.06,2.113,.57,.976,.662)
+  b.box(1.15,2.161,.494,.974,.043,.66,iron,.26,.067)
+  face(b,tile.solar,1.15,2.188,.494,.94,.63,.26,.067-PI/2,0xc5b9aa)
+  b.rod(.73,2.255,.491,1.576,2.174,.277,.022,steel)
   cooler(b,.33,2.105,-.704)
   cooler(b,1.641,2.105,-.293)
   cooler(b,-1.748,2.105,.734)
@@ -100,10 +95,19 @@ function depot(b) {
     prop(b,stock.vine,x,2.236-h,1.246,w,h,x<0)
   }
   b.frame()
-  washing(b)
+  for(let i=0;i<31;i++){
+    const x=(rng()-.5)*2.72,z=1.733+.597*rng()
+    b.box(x,.053+rng()*.057,z,.078+rng()*.167,.09,.113,
+      i%3?0x68605a:brick,rng()*PI,rng()*.24,rng()*.167)
+  }
+  for(let i=0;i<4;i++)b.box(.295,.102+.056*i,1.935+.084*i,1.071,.064,.158,
+    i%2?planks:timber,.29+rng()*.586,.04,.15)
+  b.ring(-.419,.17,1.984,.175,.053,shadow,.53,.094)
+  b.ring(-.194,.062,2.107,.163,.054,shadow)
+  prop(b,stock.scrub,.815,.054,2.105,.771,.586,true)
   // Reclaimed freight container and a covered overflow bay at the two ends.
   b.box(-1.736,.443,1.893,1.307,.82,.753,0x43576e)
-  face(b,tile.dwelling,-1.736,.445,2.274,1.299,.808)
+  face(b,tile.patch,-1.736,.445,2.274,1.299,.808)
   face(b,tile.zinc,-1.078,.442,1.893,.748,.809,PI/2,0,0x7a8fa4)
   roof(b,-1.736,.874,1.895,1.387,.809,.04,0x9aafc0)
   prop(b,stock.tank,-.827,.051,2.175,.426,.412)
@@ -114,7 +118,8 @@ function depot(b) {
   face(b,tile.zinc,1.941,.471,-1.406,.862,.88)
   roof(b,1.94,.931,-1.887,.941,1.056)
   b.cylinder(1.961,1.19,-1.927,.056,.619,iron)
-  vent(b,1.961,1.51,-1.927,.47)
+  b.mesh(b.parent,'abandoned station')
+  mountPanels(b)
 }
 
 function workshop(b,wood) {
@@ -182,4 +187,4 @@ function plant(b) {
   prop(b,stock.drums,.535,.05,.584,.456,.408)
 }
 
-export const works={core:depot,plant,mill:b=>workshop(b,true),quarry:b=>workshop(b,false)}
+export const works={core:camp,plant,mill:b=>workshop(b,true),quarry:b=>workshop(b,false)}

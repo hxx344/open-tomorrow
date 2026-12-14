@@ -2,10 +2,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, renam
 import { join } from 'node:path'
 
 export const ROOM_ID = /^[A-Z2-9]{6}$/
-export const DEFAULT_SAVES = join('saves','depot-v3')
-const VERSION = 3
+export const SCENARIO = 'depot-v4'
+export const DEFAULT_SAVES = join('saves',SCENARIO)
+const VERSION = 4
 
-// The earlier 3×3 command centre would overlap other buildings on this map.
+// Earlier streets have no expedition or personal inventory state.
 // In a custom SAVE_DIR, do not treat another version as a damaged save.
 export class IncompatibleSave extends Error {}
 function read(name) {

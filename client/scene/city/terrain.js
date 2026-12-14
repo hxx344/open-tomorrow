@@ -2,6 +2,10 @@ import * as T from 'three'
 import {Batch, PI, random} from './geometry.js'
 import {makeGround} from './streetGround.js'
 import {Facets,bus,sedan,traffic,tenement} from './streetProps.js'
+import {mountPanels,prop,stock} from './depot.js'
+import {bagLoad} from '../../../shared/expedition.js'
+import {cacheBox,fieldObjects} from './fieldObjects.js'
+import {abandonedDepot} from './works.js'
 
 const pick=(arr,r)=>arr[Math.floor(r()*arr.length)]
 const rubble=[0x68605a,0x7c7770,0x8a8678,0x56565a,0x767675,0x655c56]
@@ -106,7 +110,7 @@ function drains(b,rng) {
 
 // Hundreds of individual leaves along gutters need just one unlit geometry
 // submission per view. Ground-level fragments also tuck under vehicle tires.
-function scatter(parent,rng,trees) {
+function scatter(parent,rng,trees,street=false) {
   const pos=[],colors=[]
   const color=new T.Color()
   function cluster(x,z,radius,count) {
@@ -120,13 +124,12 @@ function scatter(parent,rng,trees) {
       for(let j=0;j<3;j++) colors.push(color.r,color.g,color.b)
     }
   }
-  for(const [x,z] of trees) cluster(x,z,1.882,176)
-  for(let i=0;i<144;i++) {
+  for(const [x,z] of trees) cluster(x,z,1.882,147)
+  if(street)for(let i=0;i<144;i++) {
     const z=(rng()-.5)*27
     cluster(i%2?7.538:14.526,z,.885,22)
-    cluster(11+(rng()-.5)*.822,rng()*4.711+1.553,.87,14)
   }
-  for(let i=0;i<103;i++) cluster((rng()-.5)*28,(rng()-.5)*26,.798,13)
+  if(street)for(let i=0;i<103;i++) cluster((rng()-.5)*28,(rng()-.5)*26,.798,13)
   const g=new T.BufferGeometry()
   g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
   g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
@@ -135,6 +138,121 @@ function scatter(parent,rng,trees) {
   layer.name='windblown leaves'
   parent.add(layer)
   return m
+}
+
+// Rebuild only the block containing a changed site. The seed depends on
+// the individual footprint so clearing a lot never moves neighbouring props.
+const tileSize=12
+const cell=x=>Math.floor((x+tileSize*.5)/tileSize)
+const salt=(seed,x,z)=>seed^Math.imul(x+331,177617)^Math.imul(z+283,19349663)
+function drawBlock(parent,kit,seed,block,maps,compact) {
+  const group=new T.Group(), materials=[], litter=[]
+  const facades=new Facets(),trees=new Facets(),vehicles=new Facets()
+  const b=new Batch(kit)
+  b.parent=group
+  group.name='street '+block.x+','+block.z
+  const bounds=[]
+  for(const site of block.sites) {
+    const {x,y:z,w,h:d,type}=site
+    const rng=random(salt(seed,x,z))
+    const cx=x+(w-1)*.5,cz=z+(d-1)*.5
+    const stocked=bagLoad(site.loot)>0
+    let height=.58
+    if(type==='depot') {
+      abandonedDepot(group,kit,cx,cz)
+      height=2.38
+      kit.shade(group,cx,cz,6.147,6.147)
+      if(stocked)cacheBox(b,cx+1.443,.029,cz+1.749)
+      litter.push([cx+1.911,cz+.777],[cx-1.156,cz+1.954])
+    } else if(type==='wood') {
+      for(let i=x;i<x+w;i++) for(let j=z;j<z+d;j++){
+        const h=(i===8?1.813:i>=2 && j===-8?1.648:1.663)+rng()*1.134
+        tree(trees,i+(rng()-.5)*.236,j,h,rng)
+        tree(trees,i-.212,j+.117,.76+rng()*.326,rng,true)
+        height=Math.max(height,h)
+        litter.push([i,j])
+      }
+      if(stocked)cacheBox(b,cx,.022,z+d-.69)
+      if(site.district)fieldObjects(b,site,cx,cz,rng)
+    } else if(type==='stone') {
+      if(x>=40 && Math.abs(z)<10 && w>=2) {
+        fieldObjects(b,site,cx,cz,rng)
+        height=1.11
+      } else {
+        for(let i=x;i<x+w;i++) for(let j=z;j<z+d;j++)salvage(b,i,j,rng)
+        if(site.district) {
+          fieldObjects(b,site,cx,cz,rng)
+          height=1.44
+        }
+      }
+      if(stocked)cacheBox(b,cx,height-.13,cz)
+    } else if(type==='bus') {
+      bus(b,vehicles,cx,cz)
+      height=1.01
+      kit.shade(group,cx,cz,1.45,4.873)
+      for(let i=0;i<7;i++) {
+        tree(trees,cx-.184+rng()*.202,cz+1.693+rng()*.193,.462+rng()*.327,rng,true)
+      }
+      litter.push([cx,cz+1.64])
+      if(stocked)cacheBox(b,cx,.941,cz+.885)
+      if(site.district)fieldObjects(b,site,cx,cz,rng)
+    } else if(type==='car') {
+      sedan(b,vehicles,cx,cz,rng()*.26-.13,rng)
+      kit.shade(group,cx,cz,1.093,2.141)
+      if(stocked)cacheBox(b,cx,.447,cz-.086)
+      if(site.id==='starter'){
+        b.frame(cx,cz)
+        prop(b,stock.scrub,-.258,.011,-.473,.476,.33)
+        b.frame()
+        litter.push([cx,cz-.483])
+      }
+    } else if(type==='island') {
+      if(d>1) {
+        median(b,trees,x,z,d,rng)
+        height=2.37
+        for(let j=z;j<z+d;j++)litter.push([x,j])
+      } else {
+        b.box(x,.024,z,.85,.068,.838,0x7c7770)
+        traffic(b,x+.31,z-.337,.082)
+        litter.push([x,z])
+      }
+      if(stocked)cacheBox(b,cx,.12,cz)
+    } else if(type==='apartment') {
+      // Preserve the north elevation. Lower the fronts of southern blocks
+      // to reveal the street and expansion plots behind them.
+      const damaged=cz>9 || (cx>14 && Math.abs(cz)<13) || (site.district && cz>-48)
+      if(damaged) {
+        ruins(b,trees,x,z,w,d,rng)
+        height=.946
+      } else {
+        const floors=cz< -8 && cz> -20?4:2+Math.floor(rng()*3)
+        tenement(b,facades,cx,cz,w-.172,d-.212,floors,rng,compact)
+        height=floors+.281
+      }
+      if(stocked)cacheBox(b,cx,damaged?.269:.012,z+d-.537)
+      kit.shade(group,cx,cz,w*1.352,d*1.352)
+      if(site.district)fieldObjects(b,site,cx,cz,rng)
+    } else if(type==='bag') {
+      cacheBox(b,cx,.02,cz,true)
+      kit.shade(group,cx,cz,.686,.567)
+    }
+    const box=new T.Box3(
+      new T.Vector3(x-.411,0,z-.411),
+      new T.Vector3(x+w-.589,height,z+d-.589))
+    bounds.push({box,id:site.id})
+  }
+  if(b.p.length)b.mesh(group,'street fixtures')
+  mountPanels(b)
+  if(facades.idx.length)materials.push(facades.mount(group,maps.tenement,'vacant apartments'))
+  if(vehicles.idx.length)materials.push(vehicles.mount(group,maps.bus,'abandoned vehicles'))
+  if(trees.idx.length)materials.push(trees.mount(group,maps.autumn,'street trees',true))
+  if(litter.length && !compact) materials.push(scatter(group,random(salt(seed,block.x,block.z)),litter))
+  parent.add(group)
+  return {group,bounds,compact,dispose(){
+    parent.remove(group)
+    group.traverse(obj=>{if(obj.geometry && obj.geometry!==kit.plane)obj.geometry.dispose()})
+    for(const mat of materials)mat.dispose()
+  }}
 }
 
 export function environment(parent,kit,state) {
@@ -149,85 +267,86 @@ export function environment(parent,kit,state) {
     return map
   }
   const releaseGround=makeGround(parent,texture('pavement'),texture('court'))
-  const facades=new Facets(),trees=new Facets(),vehicles=new Facets()
-  const details=new Batch(kit),land=new Batch(kit),road=new Batch(kit)
-  const blocks=new Map(state.terrain.map(t=>[t.x+','+t.y,t.type]))
-  const has=(x,y,t)=>blocks.get(x+','+y)===t
-  const litter=[]
-  for(const {x,y:z,type} of state.terrain) {
-    if(type==='wood') {
-      const h=(x===8?1.813:x>=2 && z===-8?1.648:1.663)+rng()*1.134
-      tree(trees,x+(rng()-.5)*.236,z,h,rng)
-      tree(trees,x-.212,z+.117,.76+rng()*.326,rng,true)
-      if(Math.abs(x)<12 && Math.abs(z)<12) litter.push([x,z])
-    } else if(type==='stone') {
-      if(Math.abs(x)<12 && Math.abs(z)<12) salvage(details,x,z,rng)
-      else {
-        land.box(x,.148,z,.879,.376,.834,pick(rubble,rng),rng()*.21,.052)
-        land.box(x-.091,.419,z,.579,.277,.562,pick(rubble,rng),rng()*.49,.148)
-      }
-    } else if(type==='water') {
-      land.box(x,.001,z,1,.017,1,0x3b4746)
-      for(let j=0;j<4;j++) {
-        land.box(x+(rng()-.5)*.736,.011,z+(rng()-.5)*.78,.237,.007,.013,0x737c78)
-      }
-    } else {
-      // Collapse occupied rectangles from the same immutable cells used for
-      // pathfinding. The western edge of each vehicle stays in its own lane.
-      if(has(x-1,z,type)||has(x,z-1,type)) continue
-      let w=1,d=1
-      while(has(x+w,z,type)) w++
-      while(has(x,z+d,type)) d++
-      const cx=x+(w-1)/2,cz=z+(d-1)/2
-      if(type==='bus') {
-        bus(details,vehicles,cx,cz)
-        kit.shade(parent,cx,cz,1.45,4.873)
-        for(let i=0;i<8;i++) {
-          tree(trees,cx-.184+rng()*.202,cz+1.693+rng()*.193,.462+rng()*.327,rng,true)
-        }
-      } else if(type==='car') {
-        sedan(details,vehicles,cx,cz,rng()*.26-.13,rng)
-        kit.shade(parent,cx,cz,1.093,2.141)
-      } else if(type==='island') {
-        if(d>1) median(details,trees,x,z,d,rng)
-        else {
-          details.box(x,.024,z,.85,.068,.838,0x7c7770)
-          traffic(details,x+.31,z-.337,.082)
-          litter.push([x,z])
-        }
-      } else if(type==='apartment') {
-        if(cx>14||cz>9) ruins(details,trees,x,z,w,d,rng)
-        else tenement(details,facades,cx,cz,w-.172,d-.212,4,rng)
-        kit.shade(parent,cx,cz,w*1.352,d*1.352)
-      }
-    }
-  }
-  // A second row beyond the playable boundary keeps the skyline continuous.
-  for(const sign of [-1,1]) for(let j=-5;j<=5;j++) {
-    if(j===0 || j===2) continue
-    const u=j*6.54
-    tenement(land,facades,u,sign*28.2,5.9,3.3,3+Math.floor(rng()*3),rng,true)
-    if(Math.abs(j)<4) tenement(land,facades,sign*28.2,u,3.3,5.9,3+Math.floor(rng()*3),rng,true)
-    for(let i=-2;i<=2;i++) {
-      tree(trees,u+i,sign*25.84,2.337+rng()*1.36,rng)
-      tree(trees,sign*25.84,u+i,2.114+rng()*1.47,rng)
-    }
-  }
+  const maps={tenement:texture('tenement'),autumn:texture('autumn'),bus:texture('bus')}
+  const road=new Batch(kit)
   drains(road,rng)
   road.mesh(parent,'drainage',false).castShadow=false
-  land.mesh(parent,'perimeter').material=kit.landscape
-  details.mesh(parent,'street fixtures')
-  const materials=[
-    facades.mount(parent,texture('tenement'),'vacant apartments'),
-    vehicles.mount(parent,texture('bus'),'abandoned vehicles'),
-    trees.mount(parent,texture('autumn'),'street trees',true),
-    scatter(parent,rng,litter)
-  ]
+  const streetLeaves=scatter(parent,rng,[],true)
+  let blocks=new Map(), byId=new Map(), current, terrainRev
+  function index(state) {
+    const next=new Map()
+    byId=new Map()
+    for(const site of state.sites) {
+      const x=cell(site.x)*tileSize, z=cell(site.y)*tileSize, key=x+','+z
+      if(!next.has(key))next.set(key,{x,z,sites:[],stamp:''})
+      const block=next.get(key)
+      block.sites.push(site)
+      block.stamp+=site.id+':'+site.x+','+site.y+':'+(bagLoad(site.loot)>0?1:0)+'/'
+      byId.set(site.id,site)
+    }
+    for(const [key,old] of blocks) {
+      const block=next.get(key)
+      if(old.stamp===block?.stamp) block.drawn=old.drawn
+      else old.drawn?.dispose()
+    }
+    blocks=next
+    terrainRev=state.terrainRev
+    current=state.sites
+  }
   const release=()=>{
     releaseGround()
-    for(const mat of materials) mat.dispose()
-    for(const map of textures) map.dispose()
+    streetLeaves.dispose()
+    for(const block of blocks.values())block.drawn?.dispose()
+    for(const map of textures)map.dispose()
+    blocks.clear()
+    byId.clear()
   }
-  release.update=releaseGround.update
+  // Only build the blocks intersecting the view plus a narrow offscreen
+  // buffer. Keep a slightly wider resident set during quick pans.
+  const point=new T.Vector3()
+  let lastX=Infinity,lastZ=Infinity,lastSpan=0,lastWidth=0,compact=false
+  release.update=(state,clock,day,camera)=>{
+    releaseGround.update(state,clock,day)
+    const changed=current!==state.sites || terrainRev!==state.terrainRev
+    if(changed)index(state)
+    const span=camera.top-camera.bottom,width=camera.right-camera.left
+    if(!changed && Math.abs(lastX-camera.position.x)<.55 && Math.abs(lastZ-camera.position.z)<.55 &&
+      Math.abs(lastSpan-span)<.35 && Math.abs(lastWidth-width)<.57)return false
+    lastX=camera.position.x
+    lastZ=camera.position.z
+    lastSpan=span
+    lastWidth=width
+    compact=span>(compact?18:21)
+    let dirty=changed
+    for(const block of blocks.values()){
+      point.set(block.x+1.5,1.35,block.z+1.5).project(camera)
+      const side=(Math.abs(point.x)-1)*width*.5
+      const end=(Math.abs(point.y)-1)*span*.5
+      const visible=side<16 && end<10.5
+      if(!visible && block.drawn && (side>21 || end>14)) {
+        block.drawn.dispose()
+        block.drawn=null
+      }
+      if(visible && block.drawn?.compact!==compact) {
+        block.drawn?.dispose()
+        block.drawn=drawBlock(parent,kit,state.seed,block,maps,compact)
+        dirty=true
+      }
+      if(block.drawn)block.drawn.group.visible=visible
+    }
+    return dirty
+  }
+  release.pickTerrain=ray=>{
+    let nearest=null,dist=Infinity
+    for(const {drawn} of blocks.values()) {
+      if(!drawn?.group.visible)continue
+      for(const {box,id} of drawn.bounds){
+        if(!ray.intersectBox(box,point))continue
+        const d=point.distanceToSquared(ray.origin)
+        if(d<dist){nearest=byId.get(id);dist=d}
+      }
+    }
+    return nearest
+  }
   return release
 }

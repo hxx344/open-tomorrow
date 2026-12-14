@@ -71,6 +71,21 @@ function vertex(b,m,x,y,z,u,v,warm) {
   m.warm.push(warm&&!b.powered?-1:warm)
 }
 
+// Two-sided folds on the same worn tarpaulin atlas as the old station.
+export function fabric(b,surface,tint=0xffffff,warm=0) {
+  const mesh=batch(b,'siding'), columns=12, rows=12
+  pigment.setHex(tint)
+  for(let j=0;j<=rows;j++)for(let i=0;i<=columns;i++){
+    const u=i/columns,v=j/rows
+    const [x,y,z]=surface(u,v)
+    vertex(b,mesh,x,y,z,.34+u*.32,.327-v*.32,warm)
+    if(i&&j){
+      const k=mesh.warm.length-1
+      mesh.index.push(k-columns-2,k-1,k,k-columns-2,k,k-columns-1)
+    }
+  }
+}
+
 function panel(b,m,x,y,z,w,h,angle,pitch,tint,warm,u,v,du,dv){
   const c=Math.cos(angle),s=Math.sin(angle),a=Math.cos(pitch),p=Math.sin(pitch)
   const k=m.warm.length

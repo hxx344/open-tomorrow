@@ -79,8 +79,9 @@ fieldset small,.record small{display:block;font-weight:400}
 .score{justify-content:space-around;background:#14191b;border-block:1px solid var(--line);padding:13px 0;margin:15px 0}
 .score b{color:var(--gold);font-size:20px}
 .manual{display:grid;grid-template-columns:1.4fr 1fr;gap:35px}
+.resumeGuide{color:var(--gold);font-size:14px}
 .tips p{margin:6px 0 15px}
-.keys>div{padding:9px 0;display:flex;align-items:center;justify-content:space-between;font-size:14px;border-bottom:1px solid #bfc2bf24}
+.keys>div{padding:6px 0;display:flex;align-items:center;justify-content:space-between;font-size:14px;border-bottom:1px solid #bfc2bf24}
 #toasts{position:fixed;display:grid;justify-items:center;gap:5px;z-index:12;top:17%;left:50%;transform:translateX(-50%);pointer-events:none;width:min(400px,65%)}
 #toasts>div{font-size:13px;padding:6px 14px;background:#101519e8;box-shadow:0 3px 9px #0006;border-left:2px solid var(--gold);animation:appear .15s}
 #toasts .bad{color:#ffb995;border-color:var(--red)}
@@ -107,3 +108,28 @@ fieldset small,.record small{display:block;font-weight:400}
   footer{bottom:5px;font-size:10px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.atlas .panel{--size:min(66vw,76vh,760px);width:fit-content;padding:15px 20px 20px}
+.atlas header{padding-bottom:8px;margin-bottom:14px}
+.atlasRow{display:flex;align-items:flex-start;gap:19px}
+#atlas{width:var(--size);height:var(--size);cursor:crosshair;border:1px solid var(--line)}
+.atlasRow aside{width:216px}
+.atlasRow p{line-height:1.6;font-size:13px;margin:7px 0 11px}
+#districts{display:grid;gap:6px}
+#districts button{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px;text-align:left;padding:8px 9px;font-size:14px}
+#districts button:hover{border-color:var(--gold)}
+#districts span{color:var(--gold);font-size:12px}
+#districts small{grid-column:1/-1;font-size:12px}
+#legend{display:flex;flex-wrap:wrap;gap:3px 12px;margin:11px 0 4px}
+#legend span{gap:6px;font-size:13px}
+@media(min-width:781px) and (max-height:825px){
+  .guide .panel{padding-block:13px 16px}
+  .guide header{padding-bottom:8px;margin-bottom:12px}
+  .keys>div{padding-block:5px}
+  .tips p{margin:4px 0 11px}
+}
+@media(max-width:780px){
+  .atlas .panel{--size:min(90vw,55vh);padding:14px}
+  .atlasRow{flex-direction:column}
+  .atlasRow aside{width:var(--size)}
+  #districts{grid-template-columns:1fr 1fr}
+}

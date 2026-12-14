@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { gameServer,lanHosts } from './game.js'
+import { SCENARIO } from './storage.js'
 const managed=process.argv.includes('--managed')
 const open=process.argv.includes('--open')&&process.platform==='win32'
 const portable=managed||open
@@ -43,7 +44,7 @@ try{
   await game?.stop()
   const inUse=e.code==='EADDRINUSE'
   if(open&&inUse&&await fetch(localUrl(portNumber)+'health',{signal:AbortSignal.timeout(1200),redirect:'error'})
-    .then(async r=>r.ok&&r.headers.get('X-Game-Scenario')==='depot-v3'&&await r.text()==='open-tomorrow').catch(()=>false)){
+    .then(async r=>r.ok&&r.headers.get('X-Game-Scenario')===SCENARIO&&await r.text()==='open-tomorrow').catch(()=>false)){
     launch(portNumber)
   }else {
     console.error(inUse?'端口 '+portNumber+' 已被占用，请关闭占用该端口的程序后重试。':'无法启动服务，请检查是否完整解压游戏，并确保可在游戏目录中写入存档。'+e.message)

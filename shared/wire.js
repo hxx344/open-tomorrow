@@ -3,6 +3,8 @@
 const encoder=new TextEncoder(),decoder=new TextDecoder()
 const stride=15
 const turns=256/(2*Math.PI)
+// The 161-cell map needs ±80. A 1/256 cell is well below a screen pixel.
+const scale=256
 export function encodeTick(delta,zombies){
   const fields=encoder.encode(delta)
   const bytes=new Uint8Array(4+fields.length+zombies.length*stride)
@@ -12,9 +14,9 @@ export function encodeTick(delta,zombies){
   let at=fields.length+4
   for(const z of zombies){
     view.setUint32(at,z.id,true)
-    view.setInt16(at+4,Math.round(z.x*512),true)
-    view.setInt16(at+6,Math.round(z.y*512),true)
-    bytes[at+8]=z.kind|(z.attacking?128:0)
+    view.setInt16(at+4,Math.round(z.x*scale),true)
+    view.setInt16(at+6,Math.round(z.y*scale),true)
+    bytes[at+8]=z.kind|(z.attacking?128:0)|(z.roaming?64:0)
     bytes[at+9]=Math.round(z.dir*turns)
     bytes[at+10]=Math.min(255,Math.ceil(z.slow*10))
     view.setUint16(at+11,Math.ceil(z.hp),true)
@@ -30,8 +32,9 @@ export function decodeTick(bytes){
   state.zombies=[]
   for(let at=end;at<bytes.length;at+=stride){
     state.zombies.push({
-      id:view.getUint32(at,true),x:view.getInt16(at+4,true)/512,y:view.getInt16(at+6,true)/512,
-      kind:bytes[at+8]&127,attacking:!!(bytes[at+8]&128),dir:bytes[at+9]/turns,slow:bytes[at+10]/10,
+      id:view.getUint32(at,true),x:view.getInt16(at+4,true)/scale,y:view.getInt16(at+6,true)/scale,
+      kind:bytes[at+8]&63,attacking:!!(bytes[at+8]&128),roaming:!!(bytes[at+8]&64),
+      dir:bytes[at+9]/turns,slow:bytes[at+10]/10,
       hp:view.getUint16(at+11,true),maxHp:view.getUint16(at+13,true)
     })
   }

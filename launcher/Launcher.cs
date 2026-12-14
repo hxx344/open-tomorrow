@@ -15,8 +15,9 @@ using System.Windows.Forms;
 internal sealed class Launcher : Form
 {
     private const string Home = "http://127.0.0.1:17835/";
+    private const string Scenario = "depot-v4";
     private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
-    private static readonly string Saves = Path.Combine(Root, "saves", "depot-v3");
+    private static readonly string Saves = Path.Combine(Root, "saves", Scenario);
     private static readonly Color Gold = Color.FromArgb(255, 173, 78);
     private static readonly Color Paper = Color.FromArgb(242, 239, 230);
     private static readonly Color Slate = Color.FromArgb(24, 28, 30);
@@ -161,7 +162,7 @@ internal sealed class Launcher : Form
         State(heading, Color.FromArgb(255, 149, 117), detail.Trim());
     }
 
-    private static bool AlreadyRunning()
+    private static string RunningScenario()
     {
         var request = (HttpWebRequest)WebRequest.Create(Home + "health");
         request.Proxy = null;
@@ -171,12 +172,13 @@ internal sealed class Launcher : Form
         try {
             using (var response = (HttpWebResponse)request.GetResponse())
             using (var reader = new StreamReader(response.GetResponseStream())) {
-                return response.StatusCode == HttpStatusCode.OK &&
-                    response.Headers["X-Game-Scenario"] == "depot-v3" && reader.ReadLine() == "open-tomorrow";
+                if (response.StatusCode == HttpStatusCode.OK && reader.ReadLine() == "open-tomorrow")
+                    return response.Headers["X-Game-Scenario"] ?? "";
             }
         }
-        catch (WebException) { return false; }
-        catch (IOException) { return false; }
+        catch (WebException) { }
+        catch (IOException) { }
+        return null;
     }
 
     private bool OpenBrowser()
@@ -202,23 +204,29 @@ internal sealed class Launcher : Form
         }
     }
 
-    private void ReuseHost()
+    private async Task<bool> CheckHost()
     {
-        if (verify) { Failed("已有主机在运行", Home); return; }
+        var scenario = await Task.Run((Func<string>)RunningScenario);
+        if (IsDisposed || Disposing) return true;
+        if (scenario == null) return false;
+        if (scenario != Scenario) {
+            Failed("其他版本的主机正在运行", "请先在原主机窗口保存并退出，等端口 17835 释放后再启动此版本。原有存档会保留。");
+            return true;
+        }
+        if (verify) { Failed("已有主机在运行", Home); return true; }
         if (OpenBrowser()) Close();
         else {
             open.Enabled = true;
             quit.Text = "关闭窗口";
             status.Text = "已有游戏主机在运行";
         }
+        return true;
     }
 
     private async void StartGame(object sender, EventArgs args)
     {
         try {
-            bool running = await Task.Run((Func<bool>)AlreadyRunning);
-            if (IsDisposed || Disposing) return;
-            if (running) { ReuseHost(); return; }
+            if (await CheckHost()) return;
 
             string node = Path.Combine(Root, "runtime", "node.exe");
             if (!File.Exists(node) || !File.Exists(Path.Combine(Root, "runtime", "game.mjs")) ||
@@ -263,10 +271,7 @@ internal sealed class Launcher : Form
             }
             if (stopping && exit == 0) { Environment.ExitCode = 0; Close(); return; }
             // Two simultaneous launches can both complete the first probe before either binds.
-            if (!ready && !stopping && await Task.Run((Func<bool>)AlreadyRunning)) {
-                if (!IsDisposed) ReuseHost();
-                return;
-            }
+            if (!ready && !stopping && await CheckHost()) return;
             if (IsDisposed) return;
             Failed(stopping ? "保存时出现错误" : ready ? "游戏主机已停止" : "无法启动游戏主机",
                 String.IsNullOrWhiteSpace(error) ? "请检查存档目录及端口 17835 后重新启动。" : error);

@@ -9,6 +9,8 @@ import {settlement} from './settlement.js'
 import {tower, relay, wall} from './defences.js'
 import {searchlights} from './depotLights.js'
 import {createCrew} from './depotCrew.js'
+import {campfire} from './camp.js'
+import {beaconSite} from './streetGround.js'
 
 function prototype(kit,item,level,variant,active) {
   const group=new T.Group()
@@ -132,7 +134,8 @@ export function createCity(scene,state) {
   const smoke=particleLayer(root,1200)
   const lights=particleLayer(root,768,true)
   const beams=searchlights(root)
-  const crew=createCrew(root,kit)
+  const crew=createCrew(root)
+  const fire=campfire(root)
   function model(key,item,level,variant,active) {
     if(!cache.has(key)) cache.set(key,prototype(kit,item,level,variant,active))
     return cache.get(key).clone()
@@ -141,7 +144,7 @@ export function createCity(scene,state) {
     if(!ITEMS[item]) return null
     return model(item+':1:0:true',item,1,0,true)
   }
-  function sync(structures) {
+  function sync(structures,camp) {
     present.clear()
     connections.clear()
     for(const s of structures) {
@@ -159,10 +162,10 @@ export function createCity(scene,state) {
       let variant=0
       if(item==='wall') {
         variant=adjacency(connections,x,y)
-        if((x===7&&[-4,-2,1,2].includes(y))||((x-y)%5===0&&x!==7)) variant|=16
+        if(beaconSite(s,camp)) variant|=16
         variant|=Math.abs(x*19+y*29+x*y)%5<<5
       } else if(item==='farm'||item==='house') variant=Math.abs(x+y)%2
-      else if(item==='coil') variant=Math.round(Math.atan2(-y,x)/(Math.PI/2))
+      else if(item==='coil') variant=Math.round(Math.atan2(camp.y-y,x-camp.x)/(Math.PI/2))
       const active=s.powered!==false && s.active!==false
       const key=item+':'+level+':'+variant+':'+active
       let record=live.get(id)
@@ -185,15 +188,16 @@ export function createCity(scene,state) {
   }
   let clock=0
   const tint=new T.Color()
-  function update(state,dt,camera) {
+  function update(state,dt,camera,localId) {
     clock+=dt
-    sync(state.structures)
+    sync(state.structures,state.camp)
     const day=T.MathUtils.smoothstep(state.hour,4.6,7.6)*(1-T.MathUtils.smoothstep(state.hour,16.7,20.2))
-    release.update?.(state,clock,day)
-    beams.update(state.structures,live,camera,clock,day)
-    crew.update(state,live,clock)
+    const changed=release.update(state,clock,day,camera)
+    beams.update(state.structures,live,camera,clock,day,state.camp)
+    crew.update(state,live,clock,localId,camera)
     const burn=state.boostLeft>0
     kit.glow.value=(1.048-.421*day)*(1+.041*Math.sin(clock*9.31))*(burn?1.336:1)
+    fire(state.phase==='lost'?null:state.camp,lights,clock,day)
     for(const s of state.structures) {
       const {mesh}=live.get(s.id)
       const {x,z}=mesh.position
@@ -218,16 +222,17 @@ export function createCity(scene,state) {
     }
     smoke.draw()
     lights.draw()
+    return changed
   }
   function dispose() {
     scene.remove(root)
+    release()
     const shapes=new Set()
     const keep=o=>{if(o.geometry) shapes.add(o.geometry)}
     root.traverse(keep)
     for(const group of cache.values()) group.traverse(keep)
     for(const g of shapes) g.dispose()
     for(const key of ['material','landscape','ao','shadowMap','grime','atlas']) kit[key].dispose()
-    release()
     kit.depot.dispose()
     beams.dispose()
     crew.dispose()
@@ -237,6 +242,6 @@ export function createCity(scene,state) {
     cache.clear()
     live.clear()
   }
-  sync(state.structures)
-  return {root,buildings,ghost,update,dispose}
+  sync(state.structures,state.camp)
+  return {root,buildings,ghost,update,dispose,move:crew.move,playerPosition:crew.position,pickTerrain:release.pickTerrain}
 }

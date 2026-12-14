@@ -1,8 +1,9 @@
-import { SCOUTS } from '../shared/depot.js'
+import { DISTRICTS } from '../shared/expedition.js'
 import { ITEMS } from '../shared/catalog.js'
-import { center, isTower } from './interaction.js'
+import { center, dist2, isTower, LIMIT } from './interaction.js'
 import { economy, effect, log, random } from './settlement.js'
-import { navigation, advance, reachable } from './navigation.js'
+import { navigation, advance, reachable, passable, walkingGrid } from './navigation.js'
+import { hurt } from './expedition.js'
 
 const kinds = [
   {hp:35,speed:1.16,hit:5},
@@ -11,119 +12,194 @@ const kinds = [
   {hp:395,speed:0.76,hit:22}
 ]
 
-function spawn(w,x,y,kind) {
+function spawn(w,x,y,kind,roaming=false) {
   const data = kinds[kind]
-  w.zombies.push({
-    id:++w.serial,kind,x,y,dir:Math.atan2(-x,-y),hp:data.hp,maxHp:data.hp,attacking:false,
+  const pool = roaming ? w.roamers : w.zombies
+  pool.push({
+    id:++w.serial,kind,x,y,dir:Math.atan2(-x,-y),hp:data.hp,maxHp:data.hp,attacking:false,roaming,
     speed:data.speed*(0.87+random(w)*0.26),slow:0,cooldown:random(w)*0.5,
     next:-1,plan:-1,jx:random(w)*0.84-0.42,jy:random(w)*0.84-0.42
   })
-  return w.zombies.at(-1)
+  return pool.at(-1)
 }
 
-// The scouts are part of this wave's roster. Patrol offsets stay inside a
-// reserved street space. On warning they join the assault on the same routes.
-export function scouts(w) {
-  const grid = navigation(w)
-  const taken = new Set(w.terrain.map(t=>t.x+','+t.y))
-  for (const s of w.structures) {
-    const size = ITEMS[s.item].size
-    for (let dx=0;dx<size;dx++) for (let dy=0;dy<size;dy++) taken.add((s.x+dx)+','+(s.y+dy))
+// Walkers hunt around their own neighbourhood, never count towards a timed
+// assault, and cannot keep a wave alive when a survivor is far from home.
+export function wanderers(w) {
+  const grid=walkingGrid(w)
+  const place = (x,y,kind) => {
+    if (!passable(grid,x,y)) return
+    const z=spawn(w,x,y,kind,true)
+    z.patrol={x,y,angle:random(w)*Math.PI*2,radius:1.2}
   }
-  const assign = (x,y,i,radius=.3) => {
-    const key = Math.round(x)+','+Math.round(y)
-    if (taken.has(key) || !reachable(grid,x,y)) return false
-    if (w.wave>1) taken.add(key)
-    const z = spawn(w,x,y,i%5===1 ? 1 : 0)
-    z.patrol = {x,y,radius,angle:random(w)*Math.PI*2}
-    w.spawned++
-    return true
-  }
-  if (w.wave===1) {
-    // Dense knots by the crossing, scattered stragglers at either end.
-    // Reject near-overlaps so walkers have room to turn around one another.
-    const knots = [[8.6,.25],[9.1,-2.3],[9.7,-.2],[10.2,-2.8],[10.5,-4.2],[11.6,-3.3],[11.9,-1]]
-    for (let i=0;i<SCOUTS;i++) {
-      for (let attempt=0;attempt<60;attempt++) {
-        const [cx,cy] = knots[(i+Math.floor(attempt/8))%knots.length]
-        const x = cx+random(w)*1.5-.75, y = cy+random(w)*2-1
-        if (w.zombies.some(z=>(z.x-x)**2+(z.y-y)**2<.25)) continue
-        if (assign(x,y,i,.14)) break
-      }
+  for (const d of DISTRICTS) {
+    const dx=Math.sign(d.x),dy=Math.sign(d.y)
+    for (const side of [-1,1]) {
+      place(d.x+side*5,d.y+.8,0)
+      place(d.x-.8,d.y+side*6,1)
+      place(d.x+side*9,d.y-.8,2)
+      place(dx*27+dy*side,dy*27+dx*side,side===1 ? 0 : 1)
+      place(dx*71+dy*side,dy*71+dx*side,0)
     }
-    patrol(w,0)
+  }
+}
+
+function exposed(w) {
+  return Object.values(w.players).filter(p=>p.online && !p.down)
+}
+
+function bite(w,z,p) {
+  z.attacking=true
+  z.dir=Math.atan2(p.x-z.x,p.y-z.y)
+  if (z.cooldown>0) return
+  z.cooldown=1
+  hurt(w,p,[12,10,18,30][z.kind])
+}
+
+function prowl(w,z,grid,players,dt) {
+  const home=z.patrol
+  let target=null, best=z.roaming ? 36 : 6.25
+  for (const p of players) {
+    if (p.down) continue
+    const d=dist2(p,z)
+    if (d<best && dist2(p,home)<100) {best=d;target=p}
+  }
+  z.cooldown=Math.max(0,z.cooldown-dt)
+  z.slow=Math.max(0,z.slow-dt)
+  z.attacking=false
+  if (target && best<=.85**2) {
+    bite(w,z,target)
     return
   }
-  for (let i=0;i<12;i++) {
-    const side = w.approach[i%w.approach.length]
-    const along = i%2===0 ? -(1+i/2) : (i+1)/2
-    const forward = side==='S' || side==='E' ? 1 : -1
-    for (let d=15+i%4;d<=23;d++) {
-      const x = side==='S' || side==='N' ? along : d*forward
-      const y = side==='S' || side==='N' ? d*forward : along
-      if (assign(x,y,i)) break
+  const angle=home.angle+w.elapsed*(.52+z.speed*.14)
+  const tx=target?.x ?? home.x+Math.sin(angle)*home.radius*1.2
+  const ty=target?.y ?? home.y+Math.cos(angle)*home.radius
+  const dx=tx-z.x,dy=ty-z.y
+  const speed=z.speed*(z.slow>0 ? .46 : 1)*(target && w.phase==='wave'?1.3:1)
+  const share=Math.min(1,speed*dt/Math.max(.001,Math.hypot(dx,dy)))
+  z.dir=Math.atan2(dx,dy)
+  if (passable(grid,z.x+dx*share,z.y)) z.x+=dx*share
+  if (passable(grid,z.x,z.y+dy*share)) z.y+=dy*share
+}
+
+export function roam(w,dt) {
+  const grid=walkingGrid(w),players=exposed(w)
+  if (w.phase!=='wave') for (const s of w.structures) fire(w,s,dt,w.roamers)
+  let alive=0
+  for (const z of w.roamers) {
+    if (z.hp<=0) {
+      w.kills++
+      effect(w,'death',z,z,.45)
+      continue
+    }
+    w.roamers[alive++]=z
+    prowl(w,z,grid,players,dt)
+  }
+  w.roamers.length=alive
+}
+
+// Start outside the most distant fortification on each front. Picking only
+// reachable, empty cells avoids stragglers trapped inside ruined city blocks.
+function perimeter(w) {
+  const edge={N:-LIMIT,W:-LIMIT,S:-LIMIT,E:-LIMIT}
+  for (const s of w.structures) {
+    const n=ITEMS[s.item].size-1
+    edge.N=Math.max(edge.N,-s.y)
+    edge.W=Math.max(edge.W,-s.x)
+    edge.S=Math.max(edge.S,s.y+n)
+    edge.E=Math.max(edge.E,s.x+n)
+  }
+  return edge
+}
+
+function entry(grid,side,distance,along) {
+  const axis=side==='W'||side==='E'
+  const sign=side==='N'||side==='W' ? -1 : 1
+  const first=Math.min(LIMIT,distance)
+  for (let i=0;i<=LIMIT*4;i++) {
+    const a=along+(i%2 ? (i+1)/2 : -i/2)
+    if (Math.abs(a)>LIMIT) continue
+    for (let d=first;d<=Math.min(first+4,LIMIT);d++) {
+      const x=axis ? d*sign : a, y=axis ? a : d*sign
+      if (passable(grid,x,y) && reachable(grid,x,y)) return {x,y}
     }
   }
-  patrol(w,0)
+  // Only possible if a whole edge is occupied. Approach that edge from its
+  // nearest open corner instead of repeatedly spawning into the same wall.
+  return null
+}
+
+// A warning party appears on the announced front(s) of this particular camp.
+export function scouts(w) {
+  const grid=walkingGrid(w),bounds=perimeter(w)
+  const count=w.wave===1 ? 6 : 12
+  for (let i=0;i<count;i++) {
+    const side=w.approach[i%w.approach.length]
+    const axis=side==='E'||side==='W'
+    const along=(axis ? w.camp.y : w.camp.x)+(i%2 ? 1 : -1)*(1+Math.floor(i/2))
+    const front=(axis ? w.camp.x : w.camp.y)*(side==='E'||side==='S' ? 1 : -1)
+    const pos=entry(grid,side,Math.max(front+13,bounds[side]+4)+i%4,along)
+    if (!pos) continue
+    const z=spawn(w,pos.x,pos.y,i%5===1 ? 1 : 0)
+    z.patrol={...pos,radius:.3,angle:random(w)*Math.PI*2}
+    w.spawned++
+  }
 }
 
 export function patrol(w,dt) {
+  const players=exposed(w)
   if (w.phase === 'warning') {
     const grid = navigation(w)
     for (const z of w.zombies) {
       advance(grid,z,dt*0.145)
       z.attacking = false
+      z.cooldown=Math.max(0,z.cooldown-dt)
+      for (const p of players) if (!p.down && dist2(z,p)<=.85**2) {bite(w,z,p);break}
     }
     return
   }
-  for (const z of w.zombies) {
-    const anchor = z.patrol
-    const p = anchor.angle + w.elapsed*(0.52+z.speed*0.14)
-    z.x = anchor.x+Math.sin(p)*anchor.radius*1.2
-    z.y = anchor.y+Math.cos(p)*anchor.radius
-    z.dir = Math.atan2(Math.cos(p)*0.36,-Math.sin(p)*0.3)
-  }
+  const grid=walkingGrid(w)
+  for (const z of w.zombies) prowl(w,z,grid,players,dt)
 }
 
 function arrivals(w,dt) {
   w.waveAge += dt
   const total = Math.floor(w.waveSize * Math.min(1,0.2+w.waveAge/11))
+  if (w.spawned>=total) return
+  const bounds=perimeter(w),grid=walkingGrid(w)
   while (w.spawned < total) {
     const side = w.approach[w.spawned++ % w.approach.length]
-    if (w.wave===1) {
-      // The main group approaches from the north end of the eastern avenue.
-      const z = spawn(w,9+random(w)*4,-21-random(w)*2,random(w)>.77?1:0)
-      z.street = true
-      continue
-    }
-    const edge = (side === 'N' || side === 'W' ? -1 : 1)*(23.88-random(w)*1.9)
-    const along = (random(w)*2-1)*18
+    const axis=side==='E'||side==='W'
+    const front=(axis ? w.camp.x : w.camp.y)*(side==='E'||side==='S' ? 1 : -1)
+    const edge=Math.max(front+(w.wave===1 ? 16 : 23),bounds[side]+5)+random(w)*2
+    const along=(axis ? w.camp.y : w.camp.x)+(random(w)*2-1)*(w.wave===1 ? 3 : 16)
+    const pos=entry(grid,side,edge,along) || entry(grid,'N',LIMIT,0) || entry(grid,'S',LIMIT,0)
+    if (!pos) continue
     const r = random(w)
     let kind = 0
     if (w.wave >= 3 && r < [0,0,0,0.012,0.024,0.042][w.wave]) kind = 3
     else if (w.wave >= 2 && r < w.wave*0.044) kind = 2
     else if (r > 0.77) kind = 1
-    if (side === 'N' || side === 'S') spawn(w,along,edge,kind)
-    else spawn(w,edge,along,kind)
+    spawn(w,pos.x,pos.y,kind)
   }
 }
 
-function targetOf(w,s) {
+function targetOf(enemies,s,camp) {
   let result = null, best = Infinity
   const reach = s.range*s.range
-  for (const z of w.zombies) {
+  for (const z of enemies) {
     if (z.hp <= 0 || (z.x-s.x)**2+(z.y-s.y)**2 > reach) continue
-    const threat = z.x*z.x+z.y*z.y - (z.attacking ? 12 : 0) + (s.item==='frost' && z.slow>0.45 ? 200 : 0)
+    const threat = dist2(z,camp) - (z.attacking ? 12 : 0) + (s.item==='frost' && z.slow>0.45 ? 200 : 0)
     if (threat < best) {best=threat;result=z}
   }
   return result
 }
 
-function fire(w,s,dt) {
+function fire(w,s,dt,enemies) {
   if (!s.active || !isTower(s.item)) return
   s.cooldown -= dt*(w.boostLeft>0 ? 2 : 1)
   if (s.cooldown > 0) return
-  const target = targetOf(w,s)
+  const target = targetOf(enemies,s,w.camp)
   if (!target) {s.cooldown=0.12;return}
   const unit = ITEMS[s.item]
   const damage = Math.round(unit.damage*[0,1,1.55,2.25][s.level])
@@ -133,7 +209,7 @@ function fire(w,s,dt) {
   target.hp -= damage
   if (s.item === 'frost') target.slow = 2.35
   let left = unit.targets-1
-  for (const z of w.zombies) {
+  for (const z of enemies) {
     if (z === target || z.hp<=0 || (z.x-target.x)**2+(z.y-target.y)**2>unit.splash**2) continue
     if (s.item === 'frost') z.slow = 2.35
     z.hp -= s.item === 'coil' ? Math.round(damage*0.54) : damage
@@ -163,7 +239,8 @@ function breach(w,s) {
 
 export function combat(w,dt) {
   arrivals(w,dt)
-  for (const s of w.structures) fire(w,s,dt)
+  const enemies=w.zombies.concat(w.roamers),players=exposed(w)
+  for (const s of w.structures) fire(w,s,dt,enemies)
   const grid = navigation(w)
   let living = 0
   const fallen = new Set()
@@ -177,6 +254,7 @@ export function combat(w,dt) {
     z.slow = Math.max(0,z.slow-dt)
     z.cooldown -= dt*(z.slow>0 ? 0.48 : 1)
     const s = advance(grid,z,dt)
+    for (const p of players) if (!p.down && dist2(z,p)<=.85**2) {bite(w,z,p);break}
     if (!s || s.hp<=0 || z.cooldown>0) continue
     s.hp = Math.max(0,s.hp-kinds[z.kind].hit)
     s.recovery = 2

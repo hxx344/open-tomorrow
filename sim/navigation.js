@@ -45,9 +45,27 @@ function field(w) {
   return grid
 }
 
-export function navigation(w) {
+export function walkingGrid(w) {
   let grid = cache.get(w)
   if (!grid || grid.layout !== w.layout) grid = field(w)
+  return grid
+}
+
+// Feet stay within the open part of a cell. Friendly patrols can use the
+// gates in our walls. Infected still have to go around or breach them.
+export function passable(grid,x,y,friendly=false) {
+  if (Math.abs(x)>LIMIT || Math.abs(y)>LIMIT) return false
+  for (let a=Math.round(x-.16);a<=Math.round(x+.16);a++) {
+    for (let b=Math.round(y-.16);b<=Math.round(y+.16);b++) {
+      const i = cell(a,b)
+      if (grid.cost[i]===255 || (grid.sites[i] && !(friendly && grid.sites[i].item==='wall'))) return false
+    }
+  }
+  return true
+}
+
+export function navigation(w) {
+  const grid = walkingGrid(w)
   grid.traffic.fill(0)
   for (const z of w.zombies) grid.traffic[z.next>=0 ? z.next : cell(z.x,z.y)]++
   return grid
@@ -61,12 +79,6 @@ function nextCell(grid,i,z) {
   const {dist,cost,traffic} = grid
   let best = Infinity, target = i
   const x = i%SIDE
-  // Stay on the unobstructed approach until the east gate is in sight.
-  // Player structures across the street remain attackable.
-  if (z.street) {
-    if (yOf(i)<-3 && cost[i+SIDE]!==255) return i+SIDE
-    z.street = false
-  }
   // Heavy brutes and stragglers break into nearby buildings instead of
   // following the entire crowd through a single gap to the core.
   if (z.kind === 3 || z.id%5===0) {
@@ -101,7 +113,8 @@ export function advance(grid,z,dt) {
   }
   const j = z.next, site = grid.sites[j]
   const tx = xOf(j), ty = yOf(j)
-  const dx = tx-z.x+(site?0:z.jx), dy = ty-z.y+(site?0:z.jy)
+  const dx = tx-z.x+(site || Math.abs(tx)===LIMIT ? 0 : z.jx)
+  const dy = ty-z.y+(site || Math.abs(ty)===LIMIT ? 0 : z.jy)
   const d = Math.sqrt(dx*dx+dy*dy)
   z.dir = Math.atan2(dx,dy)
   z.attacking = !!site && d<=0.92

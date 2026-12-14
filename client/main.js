@@ -1,24 +1,49 @@
 import {createScene} from './scene/index.js'
-import {lobby,choose,saves,handbook,conclusion,pauseScreen,shareScreen,done} from './lobby.js'
-import {$,hide,layout,head,toast,btn,pref,listenButton} from './ui.js'
-import {order,news,mountHud,updateHud,feedback,focusPoint} from './hud.js'
+import {lobby,choose,saves,handbook,inventory,conclusion,pauseScreen,shareScreen,done} from './lobby.js'
+import {$,hide,layout,head,toast,btn,pref,listenButton,esc} from './ui.js'
+import {order,news,mountHud,updateHud,feedback} from './hud.js'
 import {center,placementError,incomeFor,costFor} from '../sim/interaction.js'
 import {ITEMS} from '../shared/catalog.js'
 import {decodeTick} from '../shared/wire.js'
-import {hitMap} from './map.js'
+import {hitMap,streetMap,pointOfInterest} from './map.js'
+import {readGuide,saveGuide,firstDay,firstStop,sitePoint,lootText,supplySite,interactionSite,home,defenseSpot} from './guide.js'
+import {BAG_CAPACITY,CAMP_REACH,DISTRICTS,bagLoad} from '../shared/expedition.js'
 import {wake,hasSound,toggle,ambient,sound} from './sound.js'
 
 const canvas=$('#view'),keys=new Set()
 const randomKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,'0')).join('')
 let ws,scene,state,own,room,hosts=[],panel='',back='',pending,retry,retries=0,stored=0
 let pointer=null,drag=null,lay=null,front=0,lastTrouble=0
-const control={mode:null,selected:null,hover:null}
+const control={mode:null,selected:null,hover:null,waypoint:null,guide:null}
+let movement=null,heartbeat,clearing=null
 const me=()=>state?.players.find(p=>p.id===own)
 const chat=()=>!!state&&!$('#talk').hidden
 const existing=id=>pref.get('saves',[]).find(g=>g.room===id)
 const selected=()=>state.structures.find(b=>b.id===control.selected)
 const send=d=>{if(ws?.readyState===1)ws.send(JSON.stringify(d))}
 const act=(type,args={})=>send({type,...args})
+const movementKeys=['KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight']
+function walk(){
+  const x=Number(keys.has('KeyD'))-Number(keys.has('KeyA'))
+  const y=Number(keys.has('KeyS'))-Number(keys.has('KeyW'))
+  const run=keys.has('ShiftLeft')||keys.has('ShiftRight')
+  if(!(x||y)||!scene||panel||chat()||done(state)||me().down||state.paused){
+    if(movement)act('move',{x:0,y:0,run:false})
+    clearInterval(heartbeat);movement=null
+    return
+  }
+  const dir=scene.direction(x,y)
+  if(movement?.x===dir.x&&movement.y===dir.y&&movement.run===run)return
+  scene.follow()
+  movement={...dir,run}
+  act('move',movement)
+  clearInterval(heartbeat)
+  heartbeat=setInterval(()=>act('move',movement),120)
+}
+function halt(){
+  keys.clear()
+  walk()
+}
 function keep(){
   if(!me()||!pending)return
   const {wave,day,hour,phase}=state
@@ -27,7 +52,7 @@ function keep(){
   stored=Date.now()
 }
 function stop(){
-  keys.clear()
+  halt()
   drag=null;lay=null;pointer=null
   control.hover=null
 }
@@ -55,6 +80,10 @@ function welcome(d,resume) {
   keep()
   layout('');panel='';back=''
   hide('#start',true);hide('#view',false);hide('#hud',false)
+  control.guide=readGuide(room,me())
+  control.waypoint=null
+  control.nearby=null
+  control.target=null
   mountHud(room)
   try{
     scene??=createScene(canvas)
@@ -65,12 +94,31 @@ function welcome(d,resume) {
   }
   if(done(state))open('outcome')
   else if(resume)toast('已恢复联防连接')
-  else {news('指挥部',state.log.at(-1));sound('enter')}
+  else sound('enter')
   if(location.search)history.replaceState({},'',location.pathname)
 }
 function tick(d) {
-  const last=state.log.at(-1),phase=state.phase
+  const last=state.log.at(-1),phase=state.phase,before=me(),camp=state.camp
+  const roster=state.players
   Object.assign(state,d.state)
+  const p=me()
+  if(p.down||state.paused)halt()
+  else if(movement&&firstStop(state,p,control))halt()
+  if(!before.down&&p.down&&control.mode==='core')cancel()
+  if(!camp&&state.camp){
+    if(control.mode==='core')cancel()
+    if(Math.hypot(p.x-state.camp.x,p.y-state.camp.y)<=CAMP_REACH)control.waypoint=null
+    sound('enter')
+  }
+  if(before.down&&!p.down)scene.follow()
+  if(before.action&&!p.action&&p.moving&&before.searched===p.searched&&before.cleared===p.cleared)
+    news('已中断',before.action.type==='gather'?'停下后按 E 重新搜集。':'停下后按 F 重新清障。')
+  if(p.hp<before.hp&&!p.down&&before.hp===100)toast('遭到袭击，按住 Shift 跑开！',true)
+  if(camp&&p.delivered>before.delivered)sound('enter')
+  else if(p.searched>before.searched){
+    news('已装包',lootText(Object.fromEntries(Object.entries(p.bag).map(([k,n])=>[k,n-before.bag[k]]))))
+    sound('gather')
+  }
   if(last!==state.log.at(-1))news('战报',state.log.at(-1),state.phase==='warning')
   if(phase!==state.phase){
     front=0
@@ -81,13 +129,14 @@ function tick(d) {
   }
   if(control.selected&&!selected())cancel()
   if(panel==='pause')$('#pausehint').textContent=state.paused?'战局暂停，等待指挥官返回。':'同伴仍在活动，时间继续流逝。'
-  if(panel==='share'&&d.state.players)shareScreen(room,hosts,state)
+  if(panel==='share'&&state.players.some((a,i)=>a.online!==roster[i]?.online||a.delivered!==roster[i]?.delivered||!!a.down!==!!roster[i]?.down))shareScreen(room,hosts,state)
+  if(panel==='inventory'&&(!!p.action!==!!before.action||!!p.down!==!!before.down||!!camp!==!!state.camp))inventory(p,state)
   if(Date.now()-stored>15000)keep()
 }
 function connect(data,resume=false){
   pending=data
   panel='connecting'
-  layout(head(resume?'正在恢复战局':'正在进入旧客运站')+'<p>正在连接主机，装载街区与营地。</p>','compact')
+  layout(head(resume?'正在恢复战局':'正在进入旧客运站')+'<p>正在连接主机，装载街区。</p>','compact')
   const client=ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/play')
   client.binaryType='arraybuffer'
   const timeout=setTimeout(()=>{if(ws===client&&panel==='connecting')client.close()},12000)
@@ -101,6 +150,7 @@ function connect(data,resume=false){
     if(d.type==='chat')return news(d.name,d.text,false,state.players.find(p=>p.name===d.name)?.role)
     if(d.type==='tick')return tick(d)
     if(d.type==='result'){
+      if(d.action==='move')return
       const wall=d.action==='build'&&d.item==='wall'
       if(d.message&&(!d.ok||!wall))toast(d.message,!d.ok)
       if(!wall||!d.ok||!lay)sound(d.ok?d.action:'warn')
@@ -124,7 +174,9 @@ function open(name,code){
   }
   if(panel==='pause'&&['manual','share'].includes(name))back='pause'
   panel=name
-  if(name==='manual')handbook()
+  if(name==='manual')handbook(!!state&&firstDay(state))
+  if(name==='inventory')inventory(me(),state)
+  if(name==='atlas')streetMap(state,me(),control)
   if(name==='new'||name==='join')choose(name==='join',code)
   if(name==='saved')saves()
   if(name==='pause')pauseScreen(room,state,hasSound())
@@ -132,6 +184,7 @@ function open(name,code){
   if(name==='outcome')conclusion(state)
 }
 function close(){
+  clearing=null
   if(panel==='connecting')return leave()
   if(back){panel=back;back='';pauseScreen(room,state,hasSound());return}
   if(panel==='pause')act('pause',{value:false})
@@ -141,6 +194,30 @@ function close(){
 function focus(b){
   const c=center(b)
   scene.focus(c.x,c.y);cancel();control.selected=b.id
+}
+function waypoint(target){
+  cancel()
+  control.waypoint=target
+  if(panel==='atlas'||panel==='inventory')close()
+  scene.follow()
+}
+function interact(kind){
+  const p=me()
+  if(p.down||p.action||state.paused)return
+  const t=interactionSite(state,p,control)
+  if(!t)return toast('靠近废车、树丛或废墟再试。')
+  halt()
+  if(kind==='gather'){
+    if(!bagLoad(t.loot))return toast('这里已搜空，可按 F 清障。')
+    if(bagLoad(p.bag)>=BAG_CAPACITY)return open('inventory')
+    act('gather',{siteId:t.id})
+    return
+  }
+  if(t.type==='bag')return toast('按 E 拾回背包。')
+  clearing=t.id;panel='clear';stop()
+  const lost=bagLoad(t.loot)?'<p class="warn">清障会损失'+lootText(t.loot)+'。可先按 E 搜集。</p>':''
+  layout(head('清除'+esc(t.name))+'<p>腾出 '+t.w+' × '+t.h+' 格，耗时 '+t.clearTime+' 秒。移动会中断，清除后全队都无法再利用这里的资源。</p>'+lost+
+    btn('clearNow','确认清障　F','wide gold')+btn('close','保留　Esc','wide metal'),'compact')
 }
 function handle(what,arg){
   wake()
@@ -161,7 +238,7 @@ function handle(what,arg){
     const s=existing(arg)
     if(s)return connect({type:'join',room:s.room,key:s.key,resume:true})
   }
-  if(['new','join','saved','manual','share','pause','outcome'].includes(what)){
+  if(['new','join','saved','manual','share','pause','outcome','atlas','inventory'].includes(what)){
     sound('click');return panel===what?close():open(what)
   }
   if(!state||!scene||panel==='connecting')return
@@ -180,20 +257,61 @@ function handle(what,arg){
   if(what==='chat'){stop();hide('#talk',false);$('#talk input').focus()}
   if(what==='plus'||what==='minus')scene.zoom(what==='plus'?1:-1)
   if(what==='home'){cancel();scene.home()}
+  if(what==='follow')scene.follow()
+  if(what==='routeHome'&&state.camp)waypoint(home(state))
+  if(what==='drop'&&panel==='inventory'){
+    control.nearby=null;control.waypoint=null
+    act('drop');close()
+  }
+  if(what==='routeOff')control.waypoint=null
+  if(what==='district'){
+    const d=DISTRICTS[Number(arg)]
+    const t=supplySite(state,me(),{},d.name)
+    waypoint(t?sitePoint(t):d)
+  }
+  if(what==='skip'){
+    control.guide.closed=true;saveGuide(control.guide)
+    toast('已收起指引，按 H 可重新查看。')
+  }
+  if(what==='guide'){
+    control.guide=readGuide(room,me(),true)
+    control.waypoint=null
+    close()
+    if(panel==='pause')close()
+    scene.follow()
+  }
   if(what==='front'){
+    if(!state.camp)return scene.follow()
     const side=state.approach[front++%state.approach.length]
-    scene.focus(...focusPoint(side))
+    const {x,y}=defenseSpot(state,10,0,side)
+    scene.focus(x,y)
   }
   if(what==='trouble'){
     const list=state.structures.filter(b=>b.hp<b.maxHp||!b.active)
     if(list.length)focus(list[lastTrouble++%list.length])
-    else focus(state.structures[0])
+    else if(state.camp)focus(state.structures[0])
   }
   if(what==='save'){act('save');keep()}
   if(done(state))return
-  if(['ready','boost'].includes(what))act(what)
+  if(what==='accept'&&control.mode==='core'){
+    const pad=control.plot?.pad
+    if(!pad)return toast('请检查材料或靠近空地。')
+    if(place({x:pad.x,y:pad.y}))cancel()
+    return
+  }
+  if(what==='clear'||what==='gather')return interact(what)
+  if(what==='clearNow'&&panel==='clear'){
+    act('clear',{siteId:clearing});close();return
+  }
+  if(state.camp&&['ready','boost'].includes(what))act(what)
   if(what==='pin'||what==='build'){
     const item=what==='pin'?'pin':arg,already=control.mode===item
+    if(what==='build'&&!state.camp&&item!=='core')return toast('先按 B 扎营，营地建成后开放建造。')
+    if(item==='core'&&!already){
+      if(state.camp)return scene.home()
+      if(me().down)return
+      halt();scene.follow();control.waypoint=null
+    }
     cancel()
     if(!already)control.mode=item
     sound('click')
@@ -224,35 +342,47 @@ document.addEventListener('submit',e=>{
 })
 document.addEventListener('keydown',e=>{
   if(e.isComposing||e.ctrlKey||e.altKey||e.metaKey)return
+  if(e.repeat)return
   if(e.code==='Escape'){
     if(panel)close()
     else if($('#stores')?.open)$('#stores').open=false
     else if(chat())hide('#talk',true)
     else if(control.mode||control.selected)cancel()
+    else if(control.waypoint)control.waypoint=null
     else if(state)open('pause')
     return
   }
-  if(!scene||chat()||panel||e.repeat)return
+  if(!scene||chat())return
+  if(panel==='clear'&&e.code==='KeyF')return handle('clearNow')
+  if(panel==='inventory'&&e.code==='KeyI')return close()
+  if((panel==='atlas'&&e.code==='KeyM')||(panel==='manual'&&e.code==='KeyH'))return close()
+  if(panel)return
   if(['Space','Enter','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault()
   keys.add(e.code)
-  const what={Space:'home',KeyG:'pin',KeyH:'manual',Enter:'chat',Equal:'plus',Minus:'minus'}[e.code]
+  if(movementKeys.includes(e.code))return walk()
+  if(e.code==='KeyB')return handle('build','core')
+  if(e.code==='Enter'&&control.mode==='core')return handle('accept')
+  const what={Space:'home',KeyG:'pin',KeyH:'manual',KeyM:'atlas',KeyI:'inventory',KeyR:'follow',KeyE:'gather',KeyF:'clear',Enter:'chat',Equal:'plus',Minus:'minus'}[e.code]
   if(what)handle(what)
   else if (/^Digit[0-9]$/.test(e.code)) handle('build',order[(+e.code.at(-1)||10)-1])
   else if (e.code==='KeyQ') handle('build','clinic')
 })
-document.addEventListener('keyup',e=>keys.delete(e.code))
+document.addEventListener('keyup',e=>{
+  if(keys.delete(e.code)&&movementKeys.includes(e.code))walk()
+})
 document.addEventListener('pointerover',e=>{control.hover=e.target.closest('[data-item]')?.dataset.item})
 document.addEventListener('pointerout',e=>{if(e.target.closest('[data-item]'))control.hover=null})
 window.addEventListener('blur',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden){stop();ambient(null)}})
-window.addEventListener('pagehide',()=>{keep();ws?.close()})
+window.addEventListener('pagehide',()=>{stop();keep();ws?.close()})
 document.addEventListener('contextmenu',e=>{if(state)e.preventDefault()})
 document.addEventListener('pointerdown',e=>{
-  if(!state||panel)return
+  if(!state||(panel&&panel!=='atlas'))return
   if(!e.target.closest('#stores'))$('#stores').open=false
-  if(e.target.id!=='map')return
+  if(!['map','atlas'].includes(e.target.id))return
   const pos=hitMap(e)
-  if(control.mode==='pin'){act('ping',pos);cancel()}
+  if(control.mode==='pin'){act('ping',pos);cancel();if(panel)close()}
+  else if(panel==='atlas'||e.button===2)waypoint(pointOfInterest(state,pos))
   else scene.focus(pos.x,pos.y)
 })
 canvas.addEventListener('wheel',e=>{if(scene&&!panel){e.preventDefault();scene.zoom(-Math.sign(e.deltaY))}},{passive:false})
@@ -264,7 +394,7 @@ function at(e){
 function place(pos,quiet=false){
   const item=control.mode
   if(item==='pin'){act('ping',pos);return true}
-  const msg=placementError(state,item,pos.x,pos.y)
+  const msg=placementError(state,item,pos.x,pos.y,me())
   if(msg){if(!quiet)toast(msg,true);return false}
   act('build',{item,...pos})
   return true
@@ -306,13 +436,20 @@ canvas.addEventListener('pointerdown',e=>{
       lay={id:e.pointerId,pos,seen:new Set([pos.x+','+pos.y])}
       place(pos);return
     }
-    if(place(pos)&&(!e.shiftKey||control.mode==='pin'))cancel()
+    if(place(pos)&&(!e.shiftKey||control.mode==='pin'||control.mode==='core'))cancel()
   }else pick(e)
 })
 function pick(e){
   const pos=at(e)
   const b=state.structures.find(b=>b.x<=pos.x&&b.y<=pos.y&&b.x+ITEMS[b.item].size>pos.x&&b.y+ITEMS[b.item].size>pos.y)
   control.selected=scene.pickBuilding(e.clientX,e.clientY)??b?.id??null
+  if(!control.selected){
+    const site=scene.pickTerrain(e.clientX,e.clientY)
+    if(site){
+      waypoint(sitePoint(site))
+      toast(site.name+'　'+(lootText(site.loot)||'已搜空，靠近后按 F 清障'))
+    }
+  }
   if(control.selected)sound('click')
 }
 canvas.addEventListener('pointerup',e=>{
@@ -322,9 +459,8 @@ canvas.addEventListener('pointerup',e=>{
 canvas.addEventListener('pointercancel',()=>{drag=null;lay=null})
 function navigate(dt){
   if(panel||chat())return
-  const has=(a,b)=>Number(keys.has(a)||keys.has(b))
-  const x=has('KeyD','ArrowRight')-has('KeyA','ArrowLeft')
-  const y=has('KeyS','ArrowDown')-has('KeyW','ArrowUp')
+  const x=Number(keys.has('ArrowRight'))-Number(keys.has('ArrowLeft'))
+  const y=Number(keys.has('ArrowDown'))-Number(keys.has('ArrowUp'))
   if(x||y)scene.pan(x*dt*670,y*dt*670)
 }
 function preview(){
@@ -333,7 +469,7 @@ function preview(){
   if(!item||!pointer||panel||drag){scene.preview(null,0,0,false);feedback('');return}
   const {x,y}=at(pointer)
   if(item==='pin'){feedback('标记位置','',pointer.clientX,pointer.clientY);return}
-  const why=placementError(state,item,x,y)
+  const why=placementError(state,item,x,y,me())
   scene.preview(item,x,y,!why)
   const income=incomeFor(state,item,x,y)
   const gain=item==='mill'?' · 木材 +'+(income.wood||0):item==='quarry'?' · 废料 +'+(income.stone||0):''

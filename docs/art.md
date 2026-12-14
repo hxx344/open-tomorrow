@@ -1,6 +1,10 @@
 # 旧客运站美术素材
 
-战场由 Three.js 实时绘制，见[日间实机截图](day.png)和[尸潮实机截图](siege.png)。下列素材由内置 ImageGen 生成。各节标题为仓库内的输出路径，展开可查看留存的完整最终提示词。
+战场由 Three.js 实时绘制。可查看[开局街景](day.png)、[扎营后的防线](close.png)、[外出搜集](expedition.png)和[尸潮实机截图](siege.png)。
+
+旧客运站是可搜集、可清除的街景。玩家选址后，`client/scene/city/camp.js` 在营地位置搭起帐篷、工作台与篝火。`fieldObjects.js` 绘制补给箱、掉落的背包和街区陈设。`terrain.js` 根据视野和搜集点状态分块更新街景，搜空后移除补给箱，清障后移除整处障碍。
+
+下列素材由内置 ImageGen 生成。各节标题为仓库内的输出路径，展开可查看留存的完整最终提示词。
 
 ## 封面与建造栏
 
@@ -22,7 +26,7 @@ Constraints: original scene, all text added separately. Absolutely no typography
 
 ### `public/atlas.png`
 
-建造栏与选中建筑面板的 4 × 3 图集。按行读取，顺序见 `client/hud.js` 的 `order`，最后一格为客运站。
+建造栏与选中建筑面板的 4 × 3 图集。按行读取前 11 格，顺序见 `client/hud.js` 的 `order`。最后一格保留了原有客运站图标。当前小营地使用单独的帐篷图标。
 
 <details>
 <summary>查看完整提示词</summary>

@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { ITEMS } from '../../shared/catalog.js'
-import { center } from '../../sim/interaction.js'
+import { center, LIMIT } from '../../sim/interaction.js'
 
 const brass=0xffbe54, jade=0x63ddae, red=0xff6548
 
@@ -54,7 +54,8 @@ export function createPlacement(scene) {
         #include <colorspace_fragment>
       }`
   })
-  const plan=new T.Mesh(new T.PlaneGeometry(49,49).rotateX(-Math.PI/2),ink)
+  const side=LIMIT*2+1
+  const plan=new T.Mesh(new T.PlaneGeometry(side,side).rotateX(-Math.PI/2),ink)
   plan.position.y=.03
   plan.renderOrder=25
   plan.visible=false

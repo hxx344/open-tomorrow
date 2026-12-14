@@ -18,7 +18,7 @@ export function toast(msg,bad=false){
   root.append(node)
   setTimeout(()=>node.remove(),bad?4300:3200)
 }
-const prefKey=k=>k==='saves'?'bastion.depot-v3.saves':'bastion.'+k
+const prefKey=k=>k==='saves'||k.startsWith('guide.')?'bastion.depot-v4.'+k:'bastion.'+k
 export const pref={
   get(k,def){try{return JSON.parse(localStorage.getItem(prefKey(k)))??def}catch{return def}},
   set(k,v){try{localStorage.setItem(prefKey(k),JSON.stringify(v))}catch{toast('当前浏览器未允许保存，下次打开时可能无法找回席位。',true)}}

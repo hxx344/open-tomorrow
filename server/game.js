@@ -5,8 +5,9 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { randomInt, randomBytes, createHash } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import { createWorld,addPlayer,applyAction,step,snapshot,setOnline } from '../sim/index.js'
+import { halt } from '../sim/expedition.js'
 import { encodeTick } from '../shared/wire.js'
-import { storage, ROOM_ID, DEFAULT_SAVES, IncompatibleSave } from './storage.js'
+import { storage, ROOM_ID, SCENARIO, DEFAULT_SAVES, IncompatibleSave } from './storage.js'
 
 const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.woff2':'font/woff2','.png':'image/png','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8'}
 const send=(ws,data)=>{if(ws.readyState===1) ws.send(JSON.stringify(data))}
@@ -28,7 +29,7 @@ export function gameServer({directory=DEFAULT_SAVES,staticDir='dist',host='0.0.0
   }
   const server=createServer((req,res)=>{
     const path=req.url.split('?')[0].replace(/^\/$/,'/index.html')
-    if(path==='/health') {res.writeHead(200,{'Content-Type':'text/plain','X-Game-Scenario':'depot-v3'});res.end('open-tomorrow');return}
+    if(path==='/health') {res.writeHead(200,{'Content-Type':'text/plain','X-Game-Scenario':SCENARIO});res.end('open-tomorrow');return}
     const body=files.get(path)
     if(!body||!['GET','HEAD'].includes(req.method)){res.writeHead(404);res.end();return}
     res.writeHead(200,{'Content-Type':types[extname(path)],'Content-Length':body.length,
@@ -75,6 +76,8 @@ export function gameServer({directory=DEFAULT_SAVES,staticDir='dist',host='0.0.0
     if(!room.clients) {
       if(rooms.size>=16) return '运行中的房间过多，请稍候再试'
       room.id=code;room.clients=new Map()
+      room.terrain=room.world.terrain
+      room.sites=room.world.sites
       for(const id of Object.keys(room.world.players))setOnline(room.world,id,false)
     }
     const key=digest(code,d.key)
@@ -124,6 +127,7 @@ export function gameServer({directory=DEFAULT_SAVES,staticDir='dist',host='0.0.0
         const p=r.world.players[ws.id]
         if(d.type==='pause'){
           ws.paused=Boolean(d.value)
+          if(ws.paused)halt(p)
         } else if(d.type==='save') {
           if(!ws.savedAt||now-ws.savedAt>1500){
             ws.savedAt=now
@@ -135,8 +139,11 @@ export function gameServer({directory=DEFAULT_SAVES,staticDir='dist',host='0.0.0
             ws.spokeAt=now
             broadcast(r,{type:'chat',name:p.name,text:line})
           }
-        } else if(!ws.paused && ['build','repair','upgrade','demolish','ready','boost','ping'].includes(d.type)){
+        } else if(!ws.paused && d.type==='move'){
+          applyAction(r.world,ws.id,{type:'move',x:d.x,y:d.y,run:d.run===true})
+        } else if(!ws.paused && ['build','repair','upgrade','demolish','ready','boost','ping','gather','clear','drop'].includes(d.type)){
           const action={type:d.type,x:d.x,y:d.y,item:typeof d.item==='string'?d.item:'',id:typeof d.id==='string'||Number.isInteger(d.id)?d.id:''}
+          if(d.siteId!==undefined)action.siteId=typeof d.siteId==='string'?d.siteId:''
           if(['ping','build'].includes(d.type)&&(!Number.isFinite(d.x)||!Number.isFinite(d.y)))return
           const result=applyAction(r.world,ws.id,action)
           if(result)send(ws,{type:'result',action:d.type,item:action.item,...result})
@@ -151,7 +158,11 @@ export function gameServer({directory=DEFAULT_SAVES,staticDir='dist',host='0.0.0
   // Reliable WebSockets allow unchanged top-level fields to be skipped. A client
   // whose send queue grows is given a full frame when it catches up.
   function publish(r){
-    const state=snapshot(r.world)
+    // Sites and terrain are replaced on changes, never modified in place.
+    // Skip even the copy/JSON step on unchanged map frames.
+    const state=snapshot(r.world,{terrain:r.terrain!==r.world.terrain,sites:r.sites!==r.world.sites})
+    r.terrain=r.world.terrain
+    r.sites=r.world.sites
     state.paused=r.paused
     const prev=r.cache||{},next={},parts=[]
     for(const [k,v] of Object.entries(state)){
@@ -165,7 +176,7 @@ export function gameServer({directory=DEFAULT_SAVES,staticDir='dist',host='0.0.0
     for (const ws of r.clients.values()){
       if(ws.readyState!==1)continue
       if(ws.bufferedAmount>131072){ws.dirty=true;continue}
-      if(ws.dirty){send(ws,{type:'tick',state});ws.dirty=false}
+      if(ws.dirty){send(ws,{type:'tick',state:{...state,terrain:r.terrain,sites:r.sites}});ws.dirty=false}
       else if(parts.length||(!r.paused&&state.zombies.length))ws.send(frame)
     }
   }
